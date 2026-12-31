@@ -16,10 +16,11 @@ resetting them, the windows for skins and about, both skins, saving and loading 
 while the host has paused the audio.
 
 The numbers were compared with those of the unchanged original with its FFTW 3.3.5 (built with JUCE 6.0.8, the oldest with CMake; the
-original has 5.4.7), after each 1024 samples in 350 runs of each variant: noise, a sweep, bursts over full scale, a sine between the samples and
-low noise, 44.1 to 192 kHz, blocks from 1 to 2048 samples, both averaging algorithms and every setting that matters, also changed while it plays. Sound, peaks, overflows, phase and stereo balance are the
-same; true peaks differ by up to 0.00001 dB, averages by up to 0.0013 dB (at -107 dB). FFTW chooses its way by measuring, so that the original
-isn't the same to the last bit from one start to the next either.
+original has 5.4.7), after each 1024 samples in 350 runs of each variant: noise, a sweep, bursts over full scale, a sine between the samples
+and low noise, 44.1 to 192 kHz, blocks from 1 to 2048 samples, both averaging algorithms and every setting that matters, also changed while it
+plays. The dither's random numbers were switched off in both. Sound, peaks, overflows, phase and stereo balance are the same; averages differ
+by up to 0.0004 dB, true peaks by up to 0.00001 dB, or 0.3 dB in silence at -110 dB. With the random numbers very quiet averages, below about
+-40 dB, vary by up to 4.4 dB, because both draw them in another order.
 
 ## What was changed
 
