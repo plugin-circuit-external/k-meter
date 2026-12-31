@@ -662,6 +662,12 @@ void KmeterAudioProcessor::reset()
     // etc, as it means there's been a break in the audio's
     // continuity.
 
+    // the meters show all that has been played, for as long as it took
+    if (ringBuffer_ != nullptr)
+    {
+        finishPendingChunk();
+    }
+
     hasStopped_ = true;
     processedSeconds_ = 0.0f;
 
@@ -671,8 +677,6 @@ void KmeterAudioProcessor::reset()
         return;
     }
 
-    // the meters show all that has been played
-    finishPendingChunk();
     samplesSinceChunk_ = 0;
 
     ringBuffer_->clear();
