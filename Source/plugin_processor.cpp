@@ -24,7 +24,69 @@
 ---------------------------------------------------------------------------- */
 
 #include "plugin_processor.h"
+
+#if ! KMETER_HEADLESS
 #include "plugin_editor.h"
+#endif
+
+
+// What the host and the editor see of a parameter.  Its index is its identifier, as in the versions before.
+class HostParameter :
+    public AudioProcessorParameter
+{
+public:
+    HostParameter(KmeterAudioProcessor &processor,
+                  KmeterPluginParameters &parameters,
+                  int index) :
+        processor_(processor),
+        parameter_(*parameters.getPluginParameter(index)),
+        index_(index),
+        defaultValue_(parameter_.getFloat())
+    {
+    }
+
+    float getValue() const override
+    {
+        return parameter_.getFloat();
+    }
+
+    void setValue(float newValue) override
+    {
+        processor_.setParameter(index_, newValue);
+    }
+
+    float getDefaultValue() const override
+    {
+        return defaultValue_;
+    }
+
+    String getName(int maximumLength) const override
+    {
+        return parameter_.getName().substring(0, maximumLength);
+    }
+
+    String getLabel() const override
+    {
+        return {};
+    }
+
+    String getText(float value, int maximumLength) const override
+    {
+        return parameter_.getTextFromFloat(value).substring(0, maximumLength);
+    }
+
+    float getValueForText(const String &text) const override
+    {
+        const float value = parameter_.getFloatFromText(text);
+        return value < 0.0f ? getValue() : value;
+    }
+
+private:
+    KmeterAudioProcessor &processor_;
+    frut::parameters::Parameter &parameter_;
+    const int index_;
+    const float defaultValue_;
+};
 
 
 // To hear the audio source after average filtering, simply set
@@ -40,7 +102,7 @@ Flow of parameter processing:
   Processor:   changeParameter(nIndex, fValue)
   Processor:   setParameter(nIndex, fValue)
   Parameters:  setFloat(nIndex, fValue)
-  Editor:      actionListenerCallback(strMessage)
+  Editor:      timerCallback()
   Editor:      updateParameter(nIndex)
 
 ==============================================================================*/
@@ -86,12 +148,16 @@ KmeterAudioProcessor::KmeterAudioProcessor() :
                               KmeterPluginParameters::selAverageAlgorithm);
 
     processedSeconds_ = 0.0f;
+
+    for (int nIndex = 0; nIndex < pluginParameters_.getNumParameters(false); ++nIndex)
+    {
+        addParameter(new HostParameter(*this, pluginParameters_, nIndex));
+    }
 }
 
 
 KmeterAudioProcessor::~KmeterAudioProcessor()
 {
-    removeAllActionListeners();
 }
 
 
@@ -220,26 +286,10 @@ void KmeterAudioProcessor::changeParameter(
 
     // notify host of parameter change (this will automatically call
     // "setParameter"!)
-    beginParameterChangeGesture(nIndex);
-    setParameterNotifyingHost(nIndex, fValue);
-    endParameterChangeGesture(nIndex);
-
-    if ((nIndex == KmeterPluginParameters::selMute) ||
-            (nIndex == KmeterPluginParameters::selDim))
-    {
-        if (getBoolean(KmeterPluginParameters::selMute))
-        {
-            attenuationDecibel_ = -60.0;
-        }
-        else if (getBoolean(KmeterPluginParameters::selDim))
-        {
-            attenuationDecibel_ = -20.0;
-        }
-        else
-        {
-            attenuationDecibel_ = 0.0;
-        }
-    }
+    AudioProcessorParameter *parameter = AudioProcessor::getParameters()[nIndex];
+    parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost(fValue);
+    parameter->endChangeGesture();
 }
 
 
@@ -257,36 +307,35 @@ void KmeterAudioProcessor::setParameter(
 
     pluginParameters_.setFloat(nIndex, fValue);
 
-    // notify plug-in editor of parameter change
-    if (pluginParameters_.hasChanged(nIndex))
+    if ((nIndex == KmeterPluginParameters::selMute) ||
+            (nIndex == KmeterPluginParameters::selDim))
     {
-        // for visible parameters, notify the editor of changes (this
-        // will also clear the change flag)
-        if (nIndex < pluginParameters_.getNumParameters(false))
+        if (getBoolean(KmeterPluginParameters::selMute))
         {
-            if (nIndex == KmeterPluginParameters::selCrestFactor)
-            {
-                if (audioFilePlayer_)
-                {
-                    audioFilePlayer_->setCrestFactor(getRealInteger(nIndex));
-                }
-            }
-            else if (nIndex == KmeterPluginParameters::selAverageAlgorithm)
-            {
-                setAverageAlgorithm(getRealInteger(nIndex));
-            }
-
-            // "PC" ==> parameter changed, followed by a hash and the
-            // parameter's ID
-            sendActionMessage("PC#" + String(nIndex));
+            attenuationDecibel_ = -60.0;
         }
-        // for hidden parameters, we only have to clear the change
-        // flag
+        else if (getBoolean(KmeterPluginParameters::selDim))
+        {
+            attenuationDecibel_ = -20.0;
+        }
         else
         {
-            pluginParameters_.clearChangeFlag(nIndex);
+            attenuationDecibel_ = 0.0;
         }
     }
+    else if (nIndex == KmeterPluginParameters::selCrestFactor)
+    {
+        if (audioFilePlayer_)
+        {
+            audioFilePlayer_->setCrestFactor(getRealInteger(nIndex));
+        }
+    }
+    else if (nIndex == KmeterPluginParameters::selAverageAlgorithm)
+    {
+        setAverageAlgorithm(getRealInteger(nIndex));
+    }
+
+    // the change flag stays set until an editor has shown the new value
 }
 
 
@@ -518,6 +567,8 @@ void KmeterAudioProcessor::prepareToPlay(
                            false,
                            false);
 
+    hasInfiniteHold_ = false;
+
     peakLevels_.clear();
     rmsLevels_.clear();
     averageLevelsFiltered_.clear();
@@ -610,6 +661,12 @@ void KmeterAudioProcessor::reset()
     hasStopped_ = true;
     processedSeconds_ = 0.0f;
 
+    // nothing to reset if sample rate is invalid
+    if (ringBuffer_ == nullptr)
+    {
+        return;
+    }
+
     ringBuffer_->clear();
 
     averageLevelFiltered_->reset();
@@ -655,6 +712,8 @@ void KmeterAudioProcessor::processBlock(
 
     // reset meters if playback has started
     resetOnPlay();
+    updateMeterSettings();
+    limitInput(buffer);
 
     // overwrite buffer with output of audio file player
     if (audioFilePlayer_)
@@ -710,7 +769,7 @@ void KmeterAudioProcessor::processBlock(
     // copy ring buffer back to buffer
     ringBuffer_->removeTo(buffer, 0, numberOfSamples);
 
-    float **bufferSample = buffer.getArrayOfWritePointers();
+    float *const *bufferSample = buffer.getArrayOfWritePointers();
 
     // fade to mute / dim
     for (int sample = 0; sample < numberOfSamples; ++sample)
@@ -816,6 +875,8 @@ void KmeterAudioProcessor::processBlock(
 
     // reset meters if playback has started
     resetOnPlay();
+    updateMeterSettings();
+    limitInput(buffer);
 
     // overwrite buffer with output of audio file player
     if (audioFilePlayer_)
@@ -903,7 +964,7 @@ void KmeterAudioProcessor::processBlock(
         ringBuffer_->removeToNull(numberOfSamples);
     }
 
-    double **bufferSample = buffer.getArrayOfWritePointers();
+    double *const *bufferSample = buffer.getArrayOfWritePointers();
 
     // fade to mute / dim
     for (int sample = 0; sample < numberOfSamples; ++sample)
@@ -1117,9 +1178,6 @@ bool KmeterAudioProcessor::processBufferChunk(
                                               stereoMeterValue);
     }
 
-    // "UM" ==> update meters
-    sendActionMessage("UM");
-
     // To hear the audio source after average filtering, simply set
     // DEBUG_FILTER to "true".  Please remember to revert this
     // variable to "false" before committing your changes.
@@ -1186,6 +1244,44 @@ int KmeterAudioProcessor::countOverflows(
     }
 
     return overflows;
+}
+
+
+/// Apply settings that change the averaging filter or the ballistics.
+///
+void KmeterAudioProcessor::updateMeterSettings()
+{
+    // calculates the filter only if the algorithm has changed
+    averageLevelFiltered_->setAlgorithm(averageAlgorithmId_);
+
+    bool infiniteHold = getBoolean(KmeterPluginParameters::selInfinitePeakHold);
+
+    if (infiniteHold != hasInfiniteHold_)
+    {
+        hasInfiniteHold_ = infiniteHold;
+        setMeterInfiniteHold(infiniteHold);
+    }
+}
+
+
+/// One sample that is no number or infinite would stay in the filters
+/// for good.
+///
+template <typename Type>
+void KmeterAudioProcessor::limitInput(
+    AudioBuffer<Type> &buffer)
+{
+    for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+    {
+        Type *samples = buffer.getWritePointer(channel);
+
+        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+        {
+            samples[sample] = std::isfinite(samples[sample]) ?
+                              jlimit(Type(-99.9), Type(99.9), samples[sample]) :
+                              Type(0);
+        }
+    }
 }
 
 
@@ -1264,9 +1360,6 @@ void KmeterAudioProcessor::startValidation(
                                        bMaximumTruePeakLevel,
                                        bStereoMeterValue,
                                        bPhaseCorrelation);
-
-        // refresh editor; "V+" ==> validation started
-        sendActionMessage("V+");
     }
     else
     {
@@ -1287,9 +1380,6 @@ void KmeterAudioProcessor::stopValidation()
 
     // reset all meters after the validation
     meterBallistics_->reset();
-
-    // refresh editor; "V-" ==> validation stopped
-    sendActionMessage("V-");
 }
 
 
@@ -1336,6 +1426,14 @@ void KmeterAudioProcessor::resetMeters()
     {
         meterBallistics_->reset();
     }
+
+    ++numberOfMeterResets_;
+}
+
+
+int KmeterAudioProcessor::getNumberOfMeterResets() const
+{
+    return numberOfMeterResets_;
 }
 
 
@@ -1348,39 +1446,23 @@ int KmeterAudioProcessor::getAverageAlgorithm()
 void KmeterAudioProcessor::setAverageAlgorithm(
     const int averageAlgorithm)
 {
-    if (averageAlgorithm != averageAlgorithmId_)
-    {
-        if (averageLevelFiltered_ != nullptr)
-        {
-            averageLevelFiltered_->setAlgorithm(averageAlgorithm);
-            setAverageAlgorithmFinal(averageLevelFiltered_->getAlgorithm());
-        }
-        else
-        {
-            averageAlgorithmId_ = averageAlgorithm;
-        }
-    }
-}
-
-
-void KmeterAudioProcessor::setAverageAlgorithmFinal(
-    const int averageAlgorithm)
-{
+    // the filter follows on the audio thread, see "updateMeterSettings"
     averageAlgorithmId_ = averageAlgorithm;
-    meterBallistics_->setAverageAlgorithm(averageAlgorithmId_);
 
-    //  the level averaging alghorithm has been changed, so update the
-    // "RMS" and "ITU-R" buttons to make sure that the correct button
-    // is lit
-    //
-    // "AC" ==> algorithm changed
-    sendActionMessage("AC");
+    if (meterBallistics_)
+    {
+        meterBallistics_->setAverageAlgorithm(averageAlgorithm);
+    }
 }
 
 
 AudioProcessorEditor *KmeterAudioProcessor::createEditor()
 {
+#if KMETER_HEADLESS
+    return nullptr;
+#else
     return new KmeterAudioProcessorEditor(this, getMainBusNumInputChannels());
+#endif
 }
 
 

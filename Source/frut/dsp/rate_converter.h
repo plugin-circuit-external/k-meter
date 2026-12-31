@@ -48,11 +48,23 @@ public:
 protected:
     void calculateFilterKernel();
     void upsample();
+    void convolveChannel(const int channel);
 
     int upsamplingFactor_;
     int originalFftBufferSize_;
 
     AudioBuffer<float> sampleBufferOriginal_;
+
+    int phaseFftSize_;
+    int phaseHalfFftSizePlusOne_;
+
+    float *phaseSamples_TD_;
+    fftwf_complex *phaseSamples_FD_;
+    fftwf_complex *originalSamples_FD_;
+    fftwf_complex *phaseKernels_FD_;
+
+    fftwf_plan phasePlan_DFT_;
+    fftwf_plan phasePlan_IDFT_;
 
 private:
     JUCE_LEAK_DETECTOR(RateConverter);

@@ -46,7 +46,9 @@ public:
                             const float oversamplingRate = 1.0f);
 
 protected:
+#if (defined (_WIN32) || defined (_WIN64))
     DynamicLibrary dynamicLibraryFFTW;
+#endif
 
     float *filterKernel_TD_;
     fftwf_complex *filterKernel_FD_;

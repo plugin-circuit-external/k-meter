@@ -39,6 +39,7 @@ TruePeakMeter::TruePeakMeter(
                              originalFftBufferSize,
                              upsamplingFactor)
 {
+    truePeakLevels_.insertMultiple(0, 0.0f, numberOfChannels);
 }
 
 
@@ -51,7 +52,7 @@ void TruePeakMeter::reset()
 {
     RateConverter::reset();
 
-    truePeakLevels_.clear();
+    truePeakLevels_.fill(0.0f);
 }
 
 

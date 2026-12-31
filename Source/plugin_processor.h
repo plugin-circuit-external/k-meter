@@ -35,7 +35,6 @@
 
 class KmeterAudioProcessor :
     public AudioProcessor,
-    public ActionBroadcaster,
     virtual public frut::audio::RingBufferProcessor<float>
 {
 public:
@@ -69,13 +68,13 @@ public:
     AudioProcessorEditor *createEditor() override;
     bool hasEditor() const override;
 
-    int getNumParameters() override;
-    const String getParameterName(int nIndex) override;
-    const String getParameterText(int nIndex) override;
+    int getNumParameters();
+    const String getParameterName(int nIndex);
+    const String getParameterText(int nIndex);
 
-    float getParameter(int nIndex) override;
+    float getParameter(int nIndex);
     void changeParameter(int nIndex, float fValue);
-    void setParameter(int nIndex, float fValue) override;
+    void setParameter(int nIndex, float fValue);
 
     void clearChangeFlag(int nIndex);
     bool hasChanged(int nIndex);
@@ -100,12 +99,12 @@ public:
     std::shared_ptr<MeterBallistics> getLevels();
     void setMeterInfiniteHold(bool infiniteHold);
     void resetMeters();
+    int getNumberOfMeterResets() const;
 
     virtual bool processBufferChunk(AudioBuffer<float> &buffer) override;
 
     int getAverageAlgorithm();
     void setAverageAlgorithm(const int averageAlgorithm);
-    void setAverageAlgorithmFinal(const int averageAlgorithm);
 
     int getNumPrograms() override;
 
@@ -124,6 +123,10 @@ private:
 
     static BusesProperties getBusesProperties();
     void resetOnPlay();
+    void updateMeterSettings();
+
+    template <typename Type>
+    void limitInput(AudioBuffer<Type> &buffer);
 
     int countOverflows(const AudioBuffer<float> &buffer,
                        const int channel,
@@ -147,10 +150,12 @@ private:
     bool isSilent_;
     bool hasStopped_;
 
-    int averageAlgorithmId_;
+    std::atomic<int> averageAlgorithmId_;
+    std::atomic<int> numberOfMeterResets_ { 0 };
+    bool hasInfiniteHold_ = false;
     float processedSeconds_;
 
-    double attenuationDecibel_;
+    std::atomic<double> attenuationDecibel_;
     double currentAttenuationDecibel_;
 
     double outputGain_;

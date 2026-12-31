@@ -30,20 +30,22 @@
 #include "plugin_processor.h"
 #include "kmeter.h"
 #include "skin.h"
+
+#if JUCE_MODAL_LOOPS_PERMITTED
 #include "window_validation_content.h"
+#endif
 
 
 class KmeterAudioProcessorEditor :
     public AudioProcessorEditor,
     public Button::Listener,
-    public ActionListener
+    private Timer
 {
 public:
     KmeterAudioProcessorEditor(KmeterAudioProcessor *ownerFilter, int nNumChannels);
     ~KmeterAudioProcessorEditor();
 
     void buttonClicked(Button *button);
-    void actionListenerCallback(const String &message);
     void updateParameter(int nIndex);
 
     void windowAboutCallback(int modalResult);
@@ -56,6 +58,8 @@ public:
 
 private:
     JUCE_LEAK_DETECTOR(KmeterAudioProcessorEditor);
+
+    void timerCallback() override;
 
     void reloadMeters();
     void applySkin();
@@ -70,11 +74,13 @@ private:
     bool usePeakMeter;
 
     int crestFactor;
+    int shownAlgorithm = -1;
     int numberOfInputChannels_;
 
     File skinDirectory;
     Skin skin;
     String currentSkinName;
+    String loadedSkinName;
 
     KmeterAudioProcessor *audioProcessor;
     Kmeter kmeter_;

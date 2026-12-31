@@ -117,12 +117,13 @@ void AverageLevelFiltered::setAlgorithm(
 
 void AverageLevelFiltered::calculateFilterKernel()
 {
-    // reset IIR coefficients and previous samples
-    preFilterInputCoefficients_.clear();
-    preFilterOutputCoefficients_.clear();
+    // reset IIR coefficients and previous samples (this may run on
+    // the audio thread, so keep the memory)
+    preFilterInputCoefficients_.clearQuick();
+    preFilterOutputCoefficients_.clearQuick();
 
-    weightingFilterInputCoefficients_.clear();
-    weightingFilterOutputCoefficients_.clear();
+    weightingFilterInputCoefficients_.clearQuick();
+    weightingFilterOutputCoefficients_.clearQuick();
 
     for (int stage = 0; stage < KMETER_MAXIMUM_FILTER_STAGES; ++stage)
     {

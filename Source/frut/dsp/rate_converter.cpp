@@ -40,15 +40,37 @@ RateConverter::RateConverter(
         numberOfChannels, upsamplingFactor * originalFftBufferSize),
     upsamplingFactor_(upsamplingFactor),
     originalFftBufferSize_(originalFftBufferSize),
-    sampleBufferOriginal_(numberOfChannels_, originalFftBufferSize_)
+    sampleBufferOriginal_(numberOfChannels_, originalFftBufferSize_),
+    phaseFftSize_(originalFftBufferSize_ * 2),
+    phaseHalfFftSizePlusOne_(originalFftBufferSize_ + 1)
 
 {
+    phaseSamples_TD_ = fftwf_alloc_real(phaseFftSize_);
+    phaseSamples_FD_ = fftwf_alloc_complex(phaseHalfFftSizePlusOne_);
+    originalSamples_FD_ = fftwf_alloc_complex(phaseHalfFftSizePlusOne_);
+    phaseKernels_FD_ = fftwf_alloc_complex(
+                           phaseHalfFftSizePlusOne_ * upsamplingFactor_);
+
+    phasePlan_DFT_ = fftwf_plan_dft_r2c_1d(
+                         phaseFftSize_, phaseSamples_TD_, originalSamples_FD_,
+                         FFTW_MEASURE);
+    phasePlan_IDFT_ = fftwf_plan_dft_c2r_1d(
+                          phaseFftSize_, phaseSamples_FD_, phaseSamples_TD_,
+                          FFTW_MEASURE);
+
     calculateFilterKernel();
 }
 
 
 RateConverter::~RateConverter()
 {
+    fftwf_destroy_plan(phasePlan_DFT_);
+    fftwf_destroy_plan(phasePlan_IDFT_);
+
+    fftwf_free(phaseSamples_TD_);
+    fftwf_free(phaseSamples_FD_);
+    fftwf_free(originalSamples_FD_);
+    fftwf_free(phaseKernels_FD_);
 }
 
 
@@ -74,33 +96,87 @@ void RateConverter::calculateFilterKernel()
     double relativeCutoffFrequency = 0.5 / upsamplingFactor_;
 
     calculateKernelWindowedSincLPF(relativeCutoffFrequency);
+
+    // Only every "upsamplingFactor_" sample of the upsampled audio
+    // data differs from zero, so every phase of the output depends on
+    // its own part of the kernel only.  Filtering the phases one by
+    // one needs much shorter transforms and gives the same result.
+    for (int phase = 0; phase < upsamplingFactor_; ++phase)
+    {
+        for (int sample = 0; sample < phaseFftSize_; ++sample)
+        {
+            phaseSamples_TD_[sample] =
+                filterKernel_TD_[sample * upsamplingFactor_ + phase];
+        }
+
+        fftwf_execute(phasePlan_DFT_);
+
+        memcpy(phaseKernels_FD_ + phase * phaseHalfFftSizePlusOne_,
+               originalSamples_FD_,
+               phaseHalfFftSizePlusOne_ * sizeof(fftwf_complex));
+    }
 }
 
 
 void RateConverter::upsample()
 {
-    // upsample input sample buffer by clearing it and filling every
-    // "upsamplingFactor_" sample with the original sample values
-    fftSampleBuffer_.clear();
-
     for (int channel = 0; channel < numberOfChannels_; ++channel)
     {
-        int sampleUpsampled = 0;
+        convolveChannel(channel);
+    }
+}
 
-        for (int sample = 0; sample < originalFftBufferSize_; ++sample)
-        {
-            fftSampleBuffer_.copyFrom(
-                channel, sampleUpsampled, sampleBufferOriginal_,
-                channel, sample, 1);
 
-            sampleUpsampled += upsamplingFactor_;
-        }
+void RateConverter::convolveChannel(
+    const int channel)
+{
+    // copy audio data and pad it with zeros
+    memcpy(phaseSamples_TD_,
+           sampleBufferOriginal_.getReadPointer(channel),
+           originalFftBufferSize_ * sizeof(float));
+
+    for (int sample = originalFftBufferSize_; sample < phaseFftSize_; ++sample)
+    {
+        phaseSamples_TD_[sample] = 0.0f;
     }
 
-    // filter audio data (overwrites contents of sample buffer)
-    for (int channel = 0; channel < numberOfChannels_; ++channel)
+    // calculate DFT of audio data
+    fftwf_execute(phasePlan_DFT_);
+
+    float *output = fftSampleBuffer_.getWritePointer(channel);
+    float *overlap = fftOverlapAddSamples_.getWritePointer(channel);
+
+    // compensates the unscaled DFT and the energy lost by upsampling
+    const float gain = float(upsamplingFactor_) / float(phaseFftSize_);
+
+    for (int phase = 0; phase < upsamplingFactor_; ++phase)
     {
-        convolveWithKernel(channel, static_cast<float>(upsamplingFactor_));
+        const fftwf_complex *kernel =
+            phaseKernels_FD_ + phase * phaseHalfFftSizePlusOne_;
+
+        // convolve audio data with this phase of the filter kernel
+        for (int i = 0; i < phaseHalfFftSizePlusOne_; ++i)
+        {
+            phaseSamples_FD_[i][0] =
+                originalSamples_FD_[i][0] * kernel[i][0] -
+                originalSamples_FD_[i][1] * kernel[i][1];
+            phaseSamples_FD_[i][1] =
+                originalSamples_FD_[i][1] * kernel[i][0] +
+                originalSamples_FD_[i][0] * kernel[i][1];
+        }
+
+        // synthesise audio data (destroys "phaseSamples_FD_")
+        fftwf_execute(phasePlan_IDFT_);
+
+        // add old overlapping samples and store the new ones
+        for (int sample = 0; sample < originalFftBufferSize_; ++sample)
+        {
+            const int n = sample * upsamplingFactor_ + phase;
+
+            output[n] = phaseSamples_TD_[sample] * gain + overlap[n];
+            overlap[n] = phaseSamples_TD_[sample + originalFftBufferSize_] *
+                         gain;
+        }
     }
 }
 

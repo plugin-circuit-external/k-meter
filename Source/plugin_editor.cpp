@@ -44,6 +44,7 @@ static void window_skin_callback(int modalResult, KmeterAudioProcessorEditor *pE
 }
 
 
+#if JUCE_MODAL_LOOPS_PERMITTED
 static void window_validation_callback(int modalResult, KmeterAudioProcessorEditor *pEditor)
 {
     if (pEditor != nullptr)
@@ -51,6 +52,7 @@ static void window_validation_callback(int modalResult, KmeterAudioProcessorEdit
         pEditor->windowValidationCallback(modalResult);
     }
 }
+#endif
 
 
 KmeterAudioProcessorEditor::KmeterAudioProcessorEditor(KmeterAudioProcessor *ownerFilter, int nNumChannels)
@@ -79,7 +81,6 @@ KmeterAudioProcessorEditor::KmeterAudioProcessorEditor(KmeterAudioProcessor *own
     // and labels will be set later on in this constructor.
 
     audioProcessor = ownerFilter;
-    audioProcessor->addActionListener(this);
 
     ButtonK20.setRadioGroupId(1);
     ButtonK20.addListener(this);
@@ -140,6 +141,10 @@ KmeterAudioProcessorEditor::KmeterAudioProcessorEditor(KmeterAudioProcessor *own
     ButtonReset.addListener(this);
     addAndMakeVisible(ButtonReset);
 
+#if ! JUCE_MODAL_LOOPS_PERMITTED
+    ButtonValidation.setEnabled(false);
+#endif
+
     ButtonValidation.addListener(this);
     addAndMakeVisible(ButtonValidation);
 
@@ -190,12 +195,15 @@ KmeterAudioProcessorEditor::KmeterAudioProcessorEditor(KmeterAudioProcessor *own
     // apply skin to plug-in editor
     currentSkinName = audioProcessor->getParameterSkinName();
     loadSkin();
+
+    // show changed parameters and levels
+    startTimerHz(30);
 }
 
 
 KmeterAudioProcessorEditor::~KmeterAudioProcessorEditor()
 {
-    audioProcessor->removeActionListener(this);
+    stopTimer();
 
     // release look and feel
     setLookAndFeel(nullptr);
@@ -215,6 +223,7 @@ void KmeterAudioProcessorEditor::loadSkin()
     }
 
     audioProcessor->setParameterSkinName(currentSkinName);
+    loadedSkinName = currentSkinName;
     skin.loadSkin(fileSkin, numberOfInputChannels_, crestFactor, audioProcessor->getAverageAlgorithm(), isExpanded, usePeakMeter);
 
     // will also apply skin to plug-in editor
@@ -323,6 +332,10 @@ void KmeterAudioProcessorEditor::windowSkinCallback(int modalResult)
     {
         // apply skin to plug-in editor
         loadSkin();
+
+        // the skin is saved with the session
+        audioProcessor->updateHostDisplay(
+            AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     }
 }
 
@@ -339,69 +352,53 @@ void KmeterAudioProcessorEditor::windowValidationCallback(int modalResult)
 }
 
 
-void KmeterAudioProcessorEditor::actionListenerCallback(const String &strMessage)
+void KmeterAudioProcessorEditor::timerCallback()
 {
-    // "PC" ==> parameter changed, followed by a hash and the
-    // parameter's ID
-    if (strMessage.startsWith("PC#"))
+    for (int nIndex = 0; nIndex < audioProcessor->getNumParameters(); ++nIndex)
     {
-        String strIndex = strMessage.substring(3);
-        int nIndex = strIndex.getIntValue();
-        jassert(nIndex >= 0);
-        jassert(nIndex < audioProcessor->getNumParameters());
-
         if (audioProcessor->hasChanged(nIndex))
         {
             updateParameter(nIndex);
         }
     }
-    // "UM" ==> update meters
-    else if (!strMessage.compare("UM"))
-    {
-        std::shared_ptr<MeterBallistics> pMeterBallistics = audioProcessor->getLevels();
 
-        if (pMeterBallistics != nullptr)
-        {
-            kmeter_.setLevels(pMeterBallistics);
-
-            if (numberOfInputChannels_ <= 2)
-            {
-                float fStereo = pMeterBallistics->getStereoMeterValue();
-                stereoMeter.setValue(fStereo / 2.0f + 0.5f);
-
-                float fPhase = pMeterBallistics->getPhaseCorrelation();
-                phaseCorrelationMeter.setValue(fPhase / 2.0f + 0.5f);
-            }
-        }
-
-        if (isValidating && !audioProcessor->isValidating())
-        {
-            isValidating = false;
-        }
-    }
-    // "AC" ==> algorithm changed
-    else if (!strMessage.compare("AC"))
+    if (audioProcessor->getAverageAlgorithm() != shownAlgorithm)
     {
         updateAverageAlgorithm(true);
     }
-    // "V+" ==> validation started
-    else if ((!strMessage.compare("V+")) && audioProcessor->isValidating())
+
+    // the host has loaded a session with another skin
+    if (audioProcessor->getParameterSkinName() != loadedSkinName)
     {
-        isValidating = true;
+        currentSkinName = audioProcessor->getParameterSkinName();
+        loadSkin();
     }
-    // "V-" ==> validation stopped
-    else if (!strMessage.compare("V-"))
+
+    std::shared_ptr<MeterBallistics> pMeterBallistics = audioProcessor->getLevels();
+
+    if (pMeterBallistics != nullptr)
     {
-        if (!validationDialogOpen)
+        kmeter_.setLevels(pMeterBallistics);
+
+        if (numberOfInputChannels_ <= 2)
+        {
+            float fStereo = pMeterBallistics->getStereoMeterValue();
+            stereoMeter.setValue(fStereo / 2.0f + 0.5f);
+
+            float fPhase = pMeterBallistics->getPhaseCorrelation();
+            phaseCorrelationMeter.setValue(fPhase / 2.0f + 0.5f);
+        }
+    }
+
+    if (isValidating != audioProcessor->isValidating())
+    {
+        isValidating = !isValidating;
+
+        // the dialog's callback sets the button when it closes
+        if (!isValidating && !validationDialogOpen)
         {
             ButtonValidation.setToggleState(false, dontSendNotification);
         }
-
-        // do nothing till you hear from me... :)
-    }
-    else
-    {
-        DBG("[K-Meter] received unknown action strMessage \"" + strMessage + "\".");
     }
 }
 
@@ -464,6 +461,8 @@ void KmeterAudioProcessorEditor::updateParameter(int nIndex)
         //
         // we just need to make make sure that this code is actually
         // executed...
+        //
+        // (see "timerCallback")
         audioProcessor->setAverageAlgorithm(nValue);
 
         break;
@@ -741,8 +740,9 @@ void KmeterAudioProcessorEditor::buttonClicked(Button *button)
             L"Thank you for using free software!");
 
         // prepare and launch dialog window
-        int width = 270;
-        int height = 540;
+        // (a page can't show more than the editor's area)
+        int width = jmin(270, getWidth() - 2);
+        int height = jmin(540, getHeight() - 30);
 
         DialogWindow *windowAbout = frut::widgets::WindowAboutContent::createDialogWindow(
                                         this, width, height, arrChapters);
@@ -752,6 +752,7 @@ void KmeterAudioProcessorEditor::buttonClicked(Button *button)
     }
     else if (button == &ButtonValidation)
     {
+#if JUCE_MODAL_LOOPS_PERMITTED
         // manually activate button
         button->setToggleState(true, dontSendNotification);
 
@@ -765,6 +766,7 @@ void KmeterAudioProcessorEditor::buttonClicked(Button *button)
 
         // attach callback to dialog window
         ModalComponentManager::getInstance()->attachCallback(windowValidation, ModalCallbackFunction::forComponent(window_validation_callback, this));
+#endif
     }
 }
 
@@ -782,6 +784,7 @@ void KmeterAudioProcessorEditor::updateAverageAlgorithm(bool reload_meters)
         ButtonRms.setToggleState(true, dontSendNotification);
     }
 
+    shownAlgorithm = audioProcessor->getAverageAlgorithm();
     needsMeterReload = reload_meters;
     audioProcessor->resetMeters();
 

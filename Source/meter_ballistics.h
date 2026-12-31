@@ -73,6 +73,21 @@ public:
                        float fAverageFiltered,
                        int nOverflows);
 
+    // all readings of a channel, for an editor whose processor doesn't
+    // process audio
+    struct Readings
+    {
+        float peak, peakMark, truePeak, truePeakMark, average, averageMark;
+        float maximumPeak, maximumTruePeak;
+        int overflows;
+
+        bool operator==(const Readings &other) const = default;
+    };
+
+    Readings getReadings(int nChannel) const;
+    void setReadings(int nChannel, const Readings &readings);
+    void setStereoReadings(float fStereoMeter, float fPhase);
+
     static float level2decibel(float fLevel);
     static double decibel2level_double(double dDecibels);
 

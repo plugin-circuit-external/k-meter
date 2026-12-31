@@ -171,6 +171,7 @@ protected:
     HeapBlock<Type> audioData_;
 
     int numberOfChannels_;
+    AudioBuffer<Type> chunkBuffer_;
     int chunkSize_;
     int samplesToFilledChunk_;
 

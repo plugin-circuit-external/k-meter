@@ -1,0 +1,38 @@
+version = "2.8.2"
+title = "K-Meter"
+description = "K-System meter for level, true peak, stereo balance and phase, after Bob Katz"
+authors = ["Martin Zuther"]
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/mzuther/K-Meter"
+
+[bundle.k-meter]
+title = "K-Meter (Stereo)"
+description = "K-System meter for level, true peak, stereo balance and phase, after Bob Katz"
+
+[bundle.k-meter-surround]
+title = "K-Meter (Surround)"
+description = "K-System meter for level and true peak of 5.1 surround, after Bob Katz"
+
+[upstream]
+repository = "https://github.com/mzuther/K-Meter"
+commit = "f6f1a748c970db48b32cdd87d98d5bd330c555e0"
+changes = "Built for WebAssembly, with the editor as a separate web module, no memory allocated while playing, JUCE's Fourier transform in place of FFTW, and meters that recover from infinite input."
+
+[[component]]
+name = "K-Meter's skins"
+kind = "artwork"
+license = "CC-BY-SA-4.0"
+url = "https://github.com/mzuther/K-Meter/tree/master/skins"
+copyright = ["Martin Zuther"]
+paths = ["skins"]
+notice = ["skins/Default/LICENSE", "skins/Slim Buttons/LICENSE", "doc/CC-BY-SA-4.0"]
+
+[[component]]
+name = "GPLv3 logo"
+kind = "artwork"
+license = "LicenseRef-FSF-license-logos"
+url = "https://www.gnu.org/graphics/license-logos.html"
+copyright = ["Free Software Foundation, Inc."]
+note = "the button in the window About; free to use for programs under the GPL"
+paths = ["Source/frut/widgets/resources"]
+notice = ["Source/frut/widgets/resources/COPYRIGHT"]

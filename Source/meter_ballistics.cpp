@@ -736,6 +736,64 @@ void MeterBallistics::updateChannel(
 }
 
 
+MeterBallistics::Readings MeterBallistics::getReadings(
+    int nChannel) const
+/*  Get all readings of an audio channel as they are stored.
+
+    nChannel (integer): selected audio channel
+
+    return value (Readings): current readings
+*/
+{
+    return { arrPeakMeterLevels[nChannel],
+             arrPeakMeterPeakLevels[nChannel],
+             arrTruePeakMeterLevels[nChannel],
+             arrTruePeakMeterPeakLevels[nChannel],
+             arrAverageMeterLevels[nChannel],
+             arrAverageMeterPeakLevels[nChannel],
+             arrMaximumPeakLevels[nChannel],
+             arrMaximumTruePeakLevels[nChannel],
+             arrNumberOfOverflows[nChannel] };
+}
+
+
+void MeterBallistics::setReadings(
+    int nChannel,
+    const Readings &readings)
+/*  Set all readings of an audio channel.
+
+    nChannel (integer): selected audio channel
+
+    readings (Readings): readings from "getReadings"
+
+    return value: none
+*/
+{
+    arrPeakMeterLevels.set(nChannel, readings.peak);
+    arrPeakMeterPeakLevels.set(nChannel, readings.peakMark);
+    arrTruePeakMeterLevels.set(nChannel, readings.truePeak);
+    arrTruePeakMeterPeakLevels.set(nChannel, readings.truePeakMark);
+    arrAverageMeterLevels.set(nChannel, readings.average);
+    arrAverageMeterPeakLevels.set(nChannel, readings.averageMark);
+    arrMaximumPeakLevels.set(nChannel, readings.maximumPeak);
+    arrMaximumTruePeakLevels.set(nChannel, readings.maximumTruePeak);
+    arrNumberOfOverflows.set(nChannel, readings.overflows);
+}
+
+
+void MeterBallistics::setStereoReadings(
+    float fStereoMeter,
+    float fPhase)
+/*  Set the readings of the stereo meters.
+
+    return value: none
+*/
+{
+    fStereoMeterValue = fStereoMeter;
+    fPhaseCorrelation = fPhase;
+}
+
+
 float MeterBallistics::level2decibel(
     float fLevel)
 /*  Convert level from linear scale to decibels (dB).

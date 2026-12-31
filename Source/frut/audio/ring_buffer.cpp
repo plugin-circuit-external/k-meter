@@ -65,6 +65,7 @@ RingBuffer<Type>::RingBuffer(
     // will call the function processBufferChunk of a callback class
     // to allow further processing; disable this functionality for now
     chunkSize_ = chunkSize;
+    chunkBuffer_.setSize(numberOfChannels_, chunkSize_);
     this->setCallbackClass(nullptr);
 
     // allocate memory for samples and pad memory areas to allow the
@@ -309,16 +310,14 @@ void RingBuffer<Type>::importFrom(
             // run callback (if any)
             if (callbackClass_)
             {
-                AudioBuffer<Type> buffer(numberOfChannels_, chunkSize_);
-
-                copyTo(buffer, 0, chunkSize_);
+                copyTo(chunkBuffer_, 0, chunkSize_);
 
                 // process buffer chunk
-                bool writeBack = callbackClass_->processBufferChunk(buffer);
+                bool writeBack = callbackClass_->processBufferChunk(chunkBuffer_);
 
                 if (writeBack)
                 {
-                    overwriteFrom(buffer, 0, chunkSize_);
+                    overwriteFrom(chunkBuffer_, 0, chunkSize_);
                 }
             }
         }

@@ -197,6 +197,9 @@ KmeterPluginParameters::KmeterPluginParameters() :
     add(ParameterValidationCSVFormat, selValidationCSVFormat);
 
 
+#if KMETER_HEADLESS
+    String defaultSkinName = "Default";
+#else
     // locate directory containing the skins
     File skinDirectory = getSkinDirectory();
 
@@ -215,6 +218,7 @@ KmeterPluginParameters::KmeterPluginParameters() :
 
     // load name of default skin from file
     String defaultSkinName = defaultSkinFile.loadFileAsString();
+#endif
 
     frut::parameters::ParString *ParameterSkinName =
         new frut::parameters::ParString(defaultSkinName);
@@ -250,6 +254,9 @@ void KmeterPluginParameters::setValidationFile(const File &validationFile)
 
 const File KmeterPluginParameters::getSkinDirectory()
 {
+#ifdef KMETER_SKIN_DIRECTORY
+    return File(KMETER_SKIN_DIRECTORY);
+#else
     // On all platforms we want the skins folder to be located with
     // the executable.  On Mac, the executable is *not* the same as
     // the application folder because what looks like an application
@@ -274,6 +281,7 @@ const File KmeterPluginParameters::getSkinDirectory()
 #endif
 
     return applicationDirectory.getChildFile("./kmeter/skins/");
+#endif
 }
 
 
