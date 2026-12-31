@@ -54,6 +54,7 @@ AverageLevelFiltered::AverageLevelFiltered(
     for (int channel = 0; channel < numberOfChannels_; ++channel)
     {
         loudnessValues_.add(meterMinimumDecibel);
+        meanSquares_.add(0.0f);
     }
 
     // also calculates filter kernel
@@ -230,147 +231,135 @@ void AverageLevelFiltered::calculateFilterKernel_ItuBs1770()
 }
 
 
-// apply windowed-sinc low-pass filter (cutoff at 21.0 kHz) to samples
-void AverageLevelFiltered::filterSamples_Rms(
+void AverageLevelFiltered::filterSamples_ItuBs1770(
     const int channel)
 {
-    convolveWithKernel(channel);
-}
+    // pre-filter
+    previousSamplesOutputTemp_.clear();
+    const float *samplesInput = fftSampleBuffer_.getReadPointer(channel);
 
+    // temporary buffer with only one channel
+    float *samplesOutput = previousSamplesOutputTemp_.getWritePointer(0);
 
-void AverageLevelFiltered::filterSamples_ItuBs1770()
-{
-    for (int channel = 0; channel < numberOfChannels_; ++channel)
+    const float *samplesInputOld_1 = previousSamplesPreFilterInput_.getReadPointer(channel);
+    const float *samplesOutputOld_1 = previousSamplesPreFilterOutput_.getReadPointer(channel);
+
+    for (int sample = 0; sample < fftBufferSize_; ++sample)
     {
-        // pre-filter
-        previousSamplesOutputTemp_.clear();
-        const float *samplesInput = fftSampleBuffer_.getReadPointer(channel);
+        double outputSum;
 
-        // temporary buffer with only one channel
-        float *samplesOutput = previousSamplesOutputTemp_.getWritePointer(0);
-
-        const float *samplesInputOld_1 = previousSamplesPreFilterInput_.getReadPointer(channel);
-        const float *samplesOutputOld_1 = previousSamplesPreFilterOutput_.getReadPointer(channel);
-
-        for (int sample = 0; sample < fftBufferSize_; ++sample)
+        if (sample < 2)
         {
-            double outputSum;
-
-            if (sample < 2)
+            if (sample == 0)
             {
-                if (sample == 0)
-                {
-                    outputSum =
-                        preFilterInputCoefficients_[0] * samplesInput[sample] +
-                        preFilterInputCoefficients_[1] * samplesInputOld_1[1] +
-                        preFilterInputCoefficients_[2] * samplesInputOld_1[0] +
-                        preFilterOutputCoefficients_[1] * samplesOutputOld_1[1] +
-                        preFilterOutputCoefficients_[2] * samplesOutputOld_1[0];
-                }
-                else
-                {
-                    outputSum =
-                        preFilterInputCoefficients_[0] * samplesInput[sample] +
-                        preFilterInputCoefficients_[1] * samplesInput[sample - 1] +
-                        preFilterInputCoefficients_[2] * samplesInputOld_1[1] +
-                        preFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
-                        preFilterOutputCoefficients_[2] * samplesOutputOld_1[1];
-                }
+                outputSum =
+                    preFilterInputCoefficients_[0] * samplesInput[sample] +
+                    preFilterInputCoefficients_[1] * samplesInputOld_1[1] +
+                    preFilterInputCoefficients_[2] * samplesInputOld_1[0] +
+                    preFilterOutputCoefficients_[1] * samplesOutputOld_1[1] +
+                    preFilterOutputCoefficients_[2] * samplesOutputOld_1[0];
             }
             else
             {
                 outputSum =
                     preFilterInputCoefficients_[0] * samplesInput[sample] +
                     preFilterInputCoefficients_[1] * samplesInput[sample - 1] +
-                    preFilterInputCoefficients_[2] * samplesInput[sample - 2] +
+                    preFilterInputCoefficients_[2] * samplesInputOld_1[1] +
                     preFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
-                    preFilterOutputCoefficients_[2] * samplesOutput[sample - 2];
-            }
-
-            // dither output to float
-            samplesOutput[sample] = dither_.ditherSample(channel, outputSum);
-
-            // avoid underflows (1e-20f corresponds to -400 dBFS)
-            if (fabs(samplesOutput[sample]) < 1e-20f)
-            {
-                samplesOutput[sample] = 0.0f;
+                    preFilterOutputCoefficients_[2] * samplesOutputOld_1[1];
             }
         }
-
-        previousSamplesPreFilterInput_.copyFrom(
-            channel, 0, fftSampleBuffer_,
-            channel, fftBufferSize_ - 2, 2);
-
-        previousSamplesPreFilterOutput_.copyFrom(
-            channel, 0, previousSamplesOutputTemp_,
-            0, fftBufferSize_ - 2, 2);
-
-        fftSampleBuffer_.copyFrom(
-            channel, 0, previousSamplesOutputTemp_,
-            0, 0, fftBufferSize_);
-
-        // RLB weighting filter
-        previousSamplesOutputTemp_.clear();
-
-        // clearing the buffer invalidates the pointers to its sample
-        // data, so we need to update the pointers
-        samplesOutput = previousSamplesOutputTemp_.getWritePointer(0);
-
-        const float *samplesInputOld_2 = previousSamplesWeightingFilterInput_.getReadPointer(channel);
-        const float *samplesOutputOld_2 = previousSamplesWeightingFilterOutput_.getReadPointer(channel);
-
-        for (int sample = 0; sample < fftBufferSize_; ++sample)
+        else
         {
-            double outputSum;
+            outputSum =
+                preFilterInputCoefficients_[0] * samplesInput[sample] +
+                preFilterInputCoefficients_[1] * samplesInput[sample - 1] +
+                preFilterInputCoefficients_[2] * samplesInput[sample - 2] +
+                preFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
+                preFilterOutputCoefficients_[2] * samplesOutput[sample - 2];
+        }
 
-            if (sample < 2)
+        // dither output to float
+        samplesOutput[sample] = dither_.ditherSample(channel, outputSum);
+
+        // avoid underflows (1e-20f corresponds to -400 dBFS)
+        if (fabs(samplesOutput[sample]) < 1e-20f)
+        {
+            samplesOutput[sample] = 0.0f;
+        }
+    }
+
+    previousSamplesPreFilterInput_.copyFrom(
+        channel, 0, fftSampleBuffer_,
+        channel, fftBufferSize_ - 2, 2);
+
+    previousSamplesPreFilterOutput_.copyFrom(
+        channel, 0, previousSamplesOutputTemp_,
+        0, fftBufferSize_ - 2, 2);
+
+    fftSampleBuffer_.copyFrom(
+        channel, 0, previousSamplesOutputTemp_,
+        0, 0, fftBufferSize_);
+
+    // RLB weighting filter
+    previousSamplesOutputTemp_.clear();
+
+    // clearing the buffer invalidates the pointers to its sample
+    // data, so we need to update the pointers
+    samplesOutput = previousSamplesOutputTemp_.getWritePointer(0);
+
+    const float *samplesInputOld_2 = previousSamplesWeightingFilterInput_.getReadPointer(channel);
+    const float *samplesOutputOld_2 = previousSamplesWeightingFilterOutput_.getReadPointer(channel);
+
+    for (int sample = 0; sample < fftBufferSize_; ++sample)
+    {
+        double outputSum;
+
+        if (sample < 2)
+        {
+            if (sample == 0)
             {
-                if (sample == 0)
-                {
-                    outputSum =
-                        weightingFilterInputCoefficients_[0] * samplesInput[sample] +
-                        weightingFilterInputCoefficients_[1] * samplesInputOld_2[1] +
-                        weightingFilterInputCoefficients_[2] * samplesInputOld_2[0] +
-                        weightingFilterOutputCoefficients_[1] * samplesOutputOld_2[1] +
-                        weightingFilterOutputCoefficients_[2] * samplesOutputOld_2[0];
-                }
-                else
-                {
-                    outputSum =
-                        weightingFilterInputCoefficients_[0] * samplesInput[sample] +
-                        weightingFilterInputCoefficients_[1] * samplesInput[sample - 1] +
-                        weightingFilterInputCoefficients_[2] * samplesInputOld_2[1] +
-                        weightingFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
-                        weightingFilterOutputCoefficients_[2] * samplesOutputOld_2[1];
-                }
+                outputSum =
+                    weightingFilterInputCoefficients_[0] * samplesInput[sample] +
+                    weightingFilterInputCoefficients_[1] * samplesInputOld_2[1] +
+                    weightingFilterInputCoefficients_[2] * samplesInputOld_2[0] +
+                    weightingFilterOutputCoefficients_[1] * samplesOutputOld_2[1] +
+                    weightingFilterOutputCoefficients_[2] * samplesOutputOld_2[0];
             }
             else
             {
                 outputSum =
                     weightingFilterInputCoefficients_[0] * samplesInput[sample] +
                     weightingFilterInputCoefficients_[1] * samplesInput[sample - 1] +
-                    weightingFilterInputCoefficients_[2] * samplesInput[sample - 2] +
+                    weightingFilterInputCoefficients_[2] * samplesInputOld_2[1] +
                     weightingFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
-                    weightingFilterOutputCoefficients_[2] * samplesOutput[sample - 2];
-            }
-
-            // dither output to float
-            samplesOutput[sample] = dither_.ditherSample(channel, outputSum);
-
-            // avoid underflows (1e-20f corresponds to -400 dBFS)
-            if (fabs(samplesOutput[sample]) < 1e-20f)
-            {
-                samplesOutput[sample] = 0.0f;
+                    weightingFilterOutputCoefficients_[2] * samplesOutputOld_2[1];
             }
         }
+        else
+        {
+            outputSum =
+                weightingFilterInputCoefficients_[0] * samplesInput[sample] +
+                weightingFilterInputCoefficients_[1] * samplesInput[sample - 1] +
+                weightingFilterInputCoefficients_[2] * samplesInput[sample - 2] +
+                weightingFilterOutputCoefficients_[1] * samplesOutput[sample - 1] +
+                weightingFilterOutputCoefficients_[2] * samplesOutput[sample - 2];
+        }
 
-        previousSamplesWeightingFilterInput_.copyFrom(channel, 0, fftSampleBuffer_, channel, fftBufferSize_ - 2, 2);
-        previousSamplesWeightingFilterOutput_.copyFrom(channel, 0, previousSamplesOutputTemp_, 0, fftBufferSize_ - 2, 2);
+        // dither output to float
+        samplesOutput[sample] = dither_.ditherSample(channel, outputSum);
 
-        fftSampleBuffer_.copyFrom(channel, 0, previousSamplesOutputTemp_, 0, 0, fftBufferSize_);
-
-        convolveWithKernel(channel);
+        // avoid underflows (1e-20f corresponds to -400 dBFS)
+        if (fabs(samplesOutput[sample]) < 1e-20f)
+        {
+            samplesOutput[sample] = 0.0f;
+        }
     }
+
+    previousSamplesWeightingFilterInput_.copyFrom(channel, 0, fftSampleBuffer_, channel, fftBufferSize_ - 2, 2);
+    previousSamplesWeightingFilterOutput_.copyFrom(channel, 0, previousSamplesOutputTemp_, 0, fftBufferSize_ - 2, 2);
+
+    fftSampleBuffer_.copyFrom(channel, 0, previousSamplesOutputTemp_, 0, 0, fftBufferSize_);
 }
 
 
@@ -428,96 +417,104 @@ void AverageLevelFiltered::copyFrom(
                                   channel, 0,
                                   numberOfSamples);
     }
-
-    // calculate loudness for all channels
-    calculateLoudness();
 }
 
 
-void AverageLevelFiltered::calculateLoudness()
+// process the copied data in steps of similar length; the channels
+// have to be processed in ascending order
+void AverageLevelFiltered::processStep(
+    const int channel,
+    const int step)
 {
-    float meterMinimumDecibel = MeterBallistics::getMeterMinimumDecibel();
+    const bool isItuBs1770 =
+        (averageAlgorithm_ == KmeterPluginParameters::selAlgorithmItuBs1770);
 
-    if (averageAlgorithm_ == KmeterPluginParameters::selAlgorithmItuBs1770)
+    if (step == 0)
     {
-        // filter audio data (overwrites contents of sample buffer)
-        filterSamples_ItuBs1770();
-
-        float averageLevel = 0.0f;
-
-        for (int channel = 0; channel < numberOfChannels_; ++channel)
+        if (isItuBs1770)
         {
-            float averageLevelChannel = 0.0f;
-            const float *sampleData = fftSampleBuffer_.getReadPointer(channel);
-
-            // calculate mean square of the filtered input signal
-            for (int n = 0; n < fftBufferSize_; ++n)
-            {
-                averageLevelChannel += (sampleData[n] * sampleData[n]);
-            }
-
-            averageLevelChannel /= float(fftBufferSize_);
-
-            // apply weighting factor and sum channels
-            //
-            // L, R, C  ==> 1.00 (ignore factor)
-            // LFE      ==> 0.00 (skip channel)
-            // LS, RS   ==> 1.41
-            // other    ==> 0.00 (skip channel)
-            if (channel < 3)
-            {
-                averageLevel += averageLevelChannel;
-            }
-            else if (channel == 4)
-            {
-                averageLevel += 1.41f * averageLevelChannel;
-            }
-            else if (channel == 5)
-            {
-                averageLevel += 1.41f * averageLevelChannel;
-            }
+            filterSamples_ItuBs1770(channel);
         }
 
-        // calculate loudness by applying the formula from ITU-R
-        // BS.1770-1; here's my guess to what the factors mean:
-        //
-        // -0.691 => 'K' filter frequency response at 1 kHz
-        // 10.000 => factor for conversion to decibels (20.0) and
-        //           square root for conversion from mean square
-        //           to RMS (log10(sqrt(x)) = 0.5 * log10(x))
-        float loudness = -0.691f + 10.0f * log10f(averageLevel);
+        return;
+    }
 
-        if (loudness < meterMinimumDecibel)
+    // apply windowed-sinc low-pass filter (cutoff at 21.0 kHz) to
+    // samples (overwrites contents of sample buffer)
+    convolveWithKernel(channel);
+
+    if (!isItuBs1770)
+    {
+        calculateLoudness_Rms(channel);
+        return;
+    }
+
+    // calculate mean square of the filtered input signal
+    float meanSquare = 0.0f;
+    const float *sampleData = fftSampleBuffer_.getReadPointer(channel);
+
+    for (int n = 0; n < fftBufferSize_; ++n)
+    {
+        meanSquare += (sampleData[n] * sampleData[n]);
+    }
+
+    meanSquares_.set(channel, meanSquare / float(fftBufferSize_));
+
+    if (channel == numberOfChannels_ - 1)
+    {
+        calculateLoudness_ItuBs1770();
+    }
+}
+
+
+void AverageLevelFiltered::calculateLoudness_Rms(
+    const int channel)
+{
+    float averageLevel = MeterBallistics::level2decibel(
+                             fftSampleBuffer_.getRMSLevel(
+                                 channel, 0, fftBufferSize_));
+
+    // apply peak-to-average gain correction so that sine waves read
+    // the same on peak and average meters
+    averageLevel += peakToAverageCorrection_;
+
+    loudnessValues_.set(
+        channel,
+        jmax(averageLevel, MeterBallistics::getMeterMinimumDecibel()));
+}
+
+
+void AverageLevelFiltered::calculateLoudness_ItuBs1770()
+{
+    float averageLevel = 0.0f;
+
+    // apply weighting factor and sum channels
+    //
+    // L, R, C  ==> 1.00 (ignore factor)
+    // LFE      ==> 0.00 (skip channel)
+    // LS, RS   ==> 1.41
+    // other    ==> 0.00 (skip channel)
+    for (int channel = 0; channel < numberOfChannels_; ++channel)
+    {
+        if (channel < 3)
         {
-            loudness = meterMinimumDecibel;
+            averageLevel += meanSquares_[channel];
         }
-
-        for (int channel = 0; channel < numberOfChannels_; ++channel)
+        else if ((channel == 4) || (channel == 5))
         {
-            loudnessValues_.set(channel, loudness);
+            averageLevel += 1.41f * meanSquares_[channel];
         }
     }
-    else
-    {
-        for (int channel = 0; channel < numberOfChannels_; ++channel)
-        {
-            // filter audio data (overwrites contents of sample buffer)
-            filterSamples_Rms(channel);
 
-            float averageLevel = MeterBallistics::level2decibel(
-                                     fftSampleBuffer_.getRMSLevel(
-                                         channel, 0, fftBufferSize_));
+    // calculate loudness by applying the formula from ITU-R
+    // BS.1770-1; here's my guess to what the factors mean:
+    //
+    // -0.691 => 'K' filter frequency response at 1 kHz
+    // 10.000 => factor for conversion to decibels (20.0) and
+    //           square root for conversion from mean square
+    //           to RMS (log10(sqrt(x)) = 0.5 * log10(x))
+    float loudness = -0.691f + 10.0f * log10f(averageLevel);
 
-            // apply peak-to-average gain correction so that sine
-            // waves read the same on peak and average meters
-            averageLevel += peakToAverageCorrection_;
-
-            if (averageLevel < meterMinimumDecibel)
-            {
-                averageLevel = meterMinimumDecibel;
-            }
-
-            loudnessValues_.set(channel, averageLevel);
-        }
-    }
+    loudnessValues_.fill(
+        jmax(loudness, MeterBallistics::getMeterMinimumDecibel()));
 }

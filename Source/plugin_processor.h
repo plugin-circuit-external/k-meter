@@ -125,6 +125,11 @@ private:
     void resetOnPlay();
     void updateMeterSettings();
 
+    void processPendingChunk(const int numberOfSamples);
+    void finishPendingChunk();
+    void processNextStep();
+    void updateMeters();
+
     template <typename Type>
     void limitInput(AudioBuffer<Type> &buffer);
 
@@ -154,6 +159,16 @@ private:
     std::atomic<int> numberOfMeterResets_ { 0 };
     bool hasInfiniteHold_ = false;
     float processedSeconds_;
+
+    // the filters of the last chunk work in steps, spread over the
+    // blocks until the next chunk is full
+    int samplesSinceChunk_ = 0;
+    int nextStep_ = 0;
+    int numberOfSteps_ = 0;
+    bool chunkIsMono_ = false;
+    float phaseCorrelation_ = 1.0f;
+    float stereoMeterValue_ = 0.0f;
+    std::atomic<bool> discardPendingLevels_ { false };
 
     std::atomic<double> attenuationDecibel_;
     double currentAttenuationDecibel_;

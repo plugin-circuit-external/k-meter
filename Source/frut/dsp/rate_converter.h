@@ -47,8 +47,8 @@ public:
 
 protected:
     void calculateFilterKernel();
-    void upsample();
-    void convolveChannel(const int channel);
+    void transformChannel(const int channel);
+    void convolvePhase(const int channel, const int phase);
 
     int upsamplingFactor_;
     int originalFftBufferSize_;

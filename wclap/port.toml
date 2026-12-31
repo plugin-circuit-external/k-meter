@@ -16,7 +16,7 @@ description = "K-System meter for level and true peak of 5.1 surround, after Bob
 [upstream]
 repository = "https://github.com/mzuther/K-Meter"
 commit = "f6f1a748c970db48b32cdd87d98d5bd330c555e0"
-changes = "Built for WebAssembly, with the editor as a separate web module, no memory allocated while playing, JUCE's Fourier transform in place of FFTW, and meters that recover from infinite input."
+changes = "Built for WebAssembly, with the editor as a separate web module, no memory allocated while playing, JUCE's Fourier transform in place of FFTW, and meters that recover from infinite input and spread their work over the blocks."
 
 [[component]]
 name = "K-Meter's skins"
@@ -32,7 +32,7 @@ name = "GPLv3 logo"
 kind = "artwork"
 license = "LicenseRef-FSF-license-logos"
 url = "https://www.gnu.org/graphics/license-logos.html"
-copyright = ["Free Software Foundation, Inc."]
-note = "the button in the window About; free to use for programs under the GPL"
+copyright = ["Free Software Foundation, Inc.", "Designed by José Obed"]
+note = "the button in the window About; free to use for programs under the GPL version 3"
 paths = ["Source/frut/widgets/resources"]
 notice = ["Source/frut/widgets/resources/COPYRIGHT"]

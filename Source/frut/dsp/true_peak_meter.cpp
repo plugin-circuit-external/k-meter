@@ -84,19 +84,32 @@ void TruePeakMeter::copyFrom(
                                        channel, 0,
                                        numberOfSamples);
     }
-
-    // process input data
-    processInput();
 }
 
 
-void TruePeakMeter::processInput()
+int TruePeakMeter::getStepsPerChannel() const
 {
+    return upsamplingFactor_ + 1;
+}
+
+
+// process the copied data in steps of similar length; the steps of a
+// channel have to follow each other
+void TruePeakMeter::processStep(
+    const int channel,
+    const int step)
+{
+    if (step == 0)
+    {
+        transformChannel(channel);
+        return;
+    }
+
     // upsample buffer (overwrites contents of sample buffer)
-    upsample();
+    convolvePhase(channel, step - 1);
 
     // evaluate true peak level
-    for (int channel = 0; channel < numberOfChannels_; ++channel)
+    if (step == upsamplingFactor_)
     {
         float truePeakLevel = fftSampleBuffer_.getMagnitude(
                                   channel, 0, fftBufferSize_);

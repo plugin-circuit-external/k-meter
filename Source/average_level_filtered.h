@@ -55,6 +55,9 @@ public:
     void copyFrom(const AudioBuffer<float> &source,
                   const int numberOfSamples);
 
+    static const int STEPS_PER_CHANNEL = 2;
+    void processStep(const int channel, const int step);
+
 private:
     JUCE_LEAK_DETECTOR(AverageLevelFiltered);
 
@@ -62,13 +65,14 @@ private:
     void calculateFilterKernel_Rms();
     void calculateFilterKernel_ItuBs1770();
 
-    void calculateLoudness();
-    void filterSamples_Rms(const int channel);
-    void filterSamples_ItuBs1770();
+    void calculateLoudness_Rms(const int channel);
+    void calculateLoudness_ItuBs1770();
+    void filterSamples_ItuBs1770(const int channel);
 
     double sampleRate_;
 
     Array<float> loudnessValues_;
+    Array<float> meanSquares_;
 
     Array<double> preFilterInputCoefficients_;
     Array<double> preFilterOutputCoefficients_;

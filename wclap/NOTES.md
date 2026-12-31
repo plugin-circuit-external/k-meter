@@ -16,8 +16,8 @@ resetting them, the windows for skins and about, both skins, saving and loading 
 while the host has paused the audio.
 
 The numbers were compared with those of the unchanged original with its FFTW 3.3.5 (built with JUCE 6.0.8, the oldest with CMake; the
-original has 5.4.7), every eighth block in 200 runs of each variant: noise, a sweep, bursts over full scale, a sine between the samples and
-low noise, 44.1 to 192 kHz, both averaging algorithms and every setting that matters. Sound, peaks, overflows, phase and stereo balance are the
+original has 5.4.7), after each 1024 samples in 350 runs of each variant: noise, a sweep, bursts over full scale, a sine between the samples and
+low noise, 44.1 to 192 kHz, blocks from 1 to 2048 samples, both averaging algorithms and every setting that matters, also changed while it plays. Sound, peaks, overflows, phase and stereo balance are the
 same; true peaks differ by up to 0.00001 dB, averages by up to 0.0013 dB (at -107 dB). FFTW chooses its way by measuring, so that the original
 isn't the same to the last bit from one start to the next either.
 
@@ -26,6 +26,10 @@ isn't the same to the last bit from one start to the next either.
 - JUCE's Fourier transform does the work of FFTW, see `wclap/shim/fftw/api/fftw3.h`. "About" still names FFTW, as it does in the original.
 - The filter that finds the true peaks works on its eight phases one by one, with short transforms. The result is the same, and it takes less
   than half the time: the original does this work for 1024 samples of all channels in one go, too much for one short block with six channels.
+- The filters for the average and the true peak work in small steps, spread over the blocks until the next 1024 samples are there. The original
+  filters all channels in the one block that completes 1024 samples; with six channels and blocks of 128 that took longer than the block
+  lasts. The readings are the same, but come later: by 1024 samples less one block, 19 ms at 48 kHz with blocks of 128. With blocks of 1024 or
+  more they come at once. The sound isn't later than before.
 - The parameters are objects of their own, as JUCE 8 asks for. Their order, names, values and the state are the original's. The ten that the
   original shows to its host are here too.
 - The original allocated memory on the audio thread, for messages to its editor, for each piece of 1024 samples and when the algorithm

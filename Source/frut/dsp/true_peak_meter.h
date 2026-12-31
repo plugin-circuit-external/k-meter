@@ -49,9 +49,10 @@ public:
     void copyFrom(const AudioBuffer<float> &source,
                   const int numberOfSamples);
 
-protected:
-    void processInput();
+    int getStepsPerChannel() const;
+    void processStep(const int channel, const int step);
 
+protected:
     Array<float> truePeakLevels_;
 
 private:

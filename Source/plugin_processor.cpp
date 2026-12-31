@@ -630,6 +630,10 @@ void KmeterAudioProcessor::prepareToPlay(
                             ringBufferSize,
                             preDelay,
                             chunkSize);
+
+    samplesSinceChunk_ = 0;
+    nextStep_ = 0;
+    numberOfSteps_ = 0;
 }
 
 
@@ -666,6 +670,10 @@ void KmeterAudioProcessor::reset()
     {
         return;
     }
+
+    // the meters show all that has been played
+    finishPendingChunk();
+    samplesSinceChunk_ = 0;
 
     ringBuffer_->clear();
 
@@ -765,6 +773,7 @@ void KmeterAudioProcessor::processBlock(
     // calls "processBufferChunk" each time chunkSize samples have
     // been added!
     ringBuffer_->addFrom(buffer, 0, numberOfSamples);
+    processPendingChunk(numberOfSamples);
 
     // copy ring buffer back to buffer
     ringBuffer_->removeTo(buffer, 0, numberOfSamples);
@@ -938,6 +947,7 @@ void KmeterAudioProcessor::processBlock(
     // calls "processBufferChunk" each time chunkSize samples have
     // been added!
     ringBuffer_->addFrom(processBuffer, 0, numberOfSamples);
+    processPendingChunk(numberOfSamples);
 
     // to allow debugging of the average level filter, we'll have to
     // overwrite the input buffer from the ring buffer
@@ -1039,8 +1049,13 @@ void KmeterAudioProcessor::processBlock(
 bool KmeterAudioProcessor::processBufferChunk(
     AudioBuffer<float> &buffer)
 {
+    // only necessary if the size of the blocks has changed
+    finishPendingChunk();
+    updateMeterSettings();
+
     int chunkSize = buffer.getNumSamples();
     bool isMono = getBoolean(KmeterPluginParameters::selMono);
+    chunkIsMono_ = isMono;
 
     // length of buffer chunk in fractional seconds
     // (1024 samples / 44100 samples/s = 23.2 ms)
@@ -1059,8 +1074,6 @@ bool KmeterAudioProcessor::processBufferChunk(
         {
             peakLevels_.set(channel, peakLevels_[0]);
             rmsLevels_.set(channel, rmsLevels_[0]);
-            averageLevelsFiltered_.set(channel, averageLevelsFiltered_[0]);
-            truePeakLevels_.set(channel, truePeakLevels_[0]);
 
             overflowCounts_.set(channel, overflowCounts_[0]);
         }
@@ -1076,18 +1089,6 @@ bool KmeterAudioProcessor::processBufferChunk(
                 channel,
                 buffer.getRMSLevel(channel, 0, chunkSize));
 
-            // determine filtered average level for chunkSize samples
-            // (please note that this level has already been converted
-            // to decibels!)
-            averageLevelsFiltered_.set(
-                channel,
-                averageLevelFiltered_->getLevel(channel));
-
-            // determine true peak level for chunkSize samples
-            truePeakLevels_.set(
-                channel,
-                truePeakMeter_->getLevel(channel));
-
             // determine overflows for chunkSize samples; treat all
             // samples above -0.001 dBFS as overflow
             //
@@ -1100,15 +1101,6 @@ bool KmeterAudioProcessor::processBufferChunk(
                 channel,
                 countOverflows(buffer, channel, chunkSize, 0.9999f));
         }
-
-        // apply meter ballistics and store values so that the editor
-        // can access them
-        meterBallistics_->updateChannel(channel,
-                                        processedSeconds_,
-                                        peakLevels_[channel],
-                                        truePeakLevels_[channel],
-                                        averageLevelsFiltered_[channel],
-                                        overflowCounts_[channel]);
     }
 
     // phase correlation is only defined for stereo signals
@@ -1155,8 +1147,7 @@ bool KmeterAudioProcessor::processBufferChunk(
             }
         }
 
-        meterBallistics_->setPhaseCorrelation(processedSeconds_,
-                                              phaseCorrelation);
+        phaseCorrelation_ = phaseCorrelation;
 
         float stereoMeterValue = 0.0f;
 
@@ -1174,15 +1165,23 @@ bool KmeterAudioProcessor::processBufferChunk(
             stereoMeterValue = rmsLevels_[1] / rmsLevels_[0] - 1.0f;
         }
 
-        meterBallistics_->setStereoMeterValue(processedSeconds_,
-                                              stereoMeterValue);
+        stereoMeterValue_ = stereoMeterValue;
     }
+
+    // the filters take much longer, see "processPendingChunk"
+    discardPendingLevels_ = false;
+    nextStep_ = 0;
+    numberOfSteps_ = buffer.getNumChannels() *
+                     (AverageLevelFiltered::STEPS_PER_CHANNEL +
+                      truePeakMeter_->getStepsPerChannel());
 
     // To hear the audio source after average filtering, simply set
     // DEBUG_FILTER to "true".  Please remember to revert this
     // variable to "false" before committing your changes.
     if (DEBUG_FILTER)
     {
+        finishPendingChunk();
+
         // get average filter output
         averageLevelFiltered_->copyTo(buffer, chunkSize);
 
@@ -1193,6 +1192,104 @@ bool KmeterAudioProcessor::processBufferChunk(
     {
         // keep ring buffer contents
         return false;
+    }
+}
+
+
+// Filter the last chunk while the next one is being filled.  Every
+// block does its share, measured by its length, so that short blocks
+// don't have to filter 1024 samples of all channels at once.  The
+// meters are updated in the last block that begins before the next
+// chunk is full, or at once if the blocks are as long as a chunk.
+void KmeterAudioProcessor::processPendingChunk(
+    const int numberOfSamples)
+{
+    samplesSinceChunk_ = (samplesSinceChunk_ + numberOfSamples) %
+                         kmeterBufferSize_;
+
+    const int samplesDue = jmin(samplesSinceChunk_ + numberOfSamples,
+                                kmeterBufferSize_);
+    const int stepsDue = numberOfSteps_ * samplesDue / kmeterBufferSize_;
+
+    while (nextStep_ < stepsDue)
+    {
+        processNextStep();
+    }
+}
+
+
+void KmeterAudioProcessor::finishPendingChunk()
+{
+    while (nextStep_ < numberOfSteps_)
+    {
+        processNextStep();
+    }
+}
+
+
+void KmeterAudioProcessor::processNextStep()
+{
+    const int stepsPerChannel = AverageLevelFiltered::STEPS_PER_CHANNEL +
+                                truePeakMeter_->getStepsPerChannel();
+    const int channel = nextStep_ / stepsPerChannel;
+    const int step = nextStep_ % stepsPerChannel;
+
+    if (step < AverageLevelFiltered::STEPS_PER_CHANNEL)
+    {
+        averageLevelFiltered_->processStep(channel, step);
+    }
+    else
+    {
+        truePeakMeter_->processStep(
+            channel, step - AverageLevelFiltered::STEPS_PER_CHANNEL);
+    }
+
+    if (++nextStep_ == numberOfSteps_)
+    {
+        updateMeters();
+    }
+}
+
+
+void KmeterAudioProcessor::updateMeters()
+{
+    // the meters have been reset since this chunk was played
+    if (discardPendingLevels_)
+    {
+        return;
+    }
+
+    for (int channel = 0; channel < peakLevels_.size(); ++channel)
+    {
+        const int source = (chunkIsMono_ && (channel == 1)) ? 0 : channel;
+
+        // determine filtered average level (please note that this
+        // level has already been converted to decibels!)
+        averageLevelsFiltered_.set(
+            channel,
+            averageLevelFiltered_->getLevel(source));
+
+        // determine true peak level
+        truePeakLevels_.set(
+            channel,
+            truePeakMeter_->getLevel(source));
+
+        // apply meter ballistics and store values so that the editor
+        // can access them
+        meterBallistics_->updateChannel(channel,
+                                        processedSeconds_,
+                                        peakLevels_[channel],
+                                        truePeakLevels_[channel],
+                                        averageLevelsFiltered_[channel],
+                                        overflowCounts_[channel]);
+    }
+
+    if (isStereo_)
+    {
+        meterBallistics_->setPhaseCorrelation(processedSeconds_,
+                                              phaseCorrelation_);
+        meterBallistics_->setStereoMeterValue(processedSeconds_,
+                                              stereoMeterValue_);
     }
 }
 
@@ -1251,6 +1348,12 @@ int KmeterAudioProcessor::countOverflows(
 ///
 void KmeterAudioProcessor::updateMeterSettings()
 {
+    // the last chunk is still being processed with the old settings
+    if (nextStep_ < numberOfSteps_)
+    {
+        return;
+    }
+
     // calculates the filter only if the algorithm has changed
     averageLevelFiltered_->setAlgorithm(averageAlgorithmId_);
 
@@ -1307,6 +1410,7 @@ void KmeterAudioProcessor::resetOnPlay()
                 // clear meters
                 if (meterBallistics_ != nullptr)
                 {
+                    discardPendingLevels_ = true;
                     meterBallistics_->reset();
                 }
             }
@@ -1424,6 +1528,7 @@ void KmeterAudioProcessor::resetMeters()
 {
     if (meterBallistics_)
     {
+        discardPendingLevels_ = true;
         meterBallistics_->reset();
     }
 
